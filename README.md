@@ -1,4 +1,6 @@
-# TrustIQX Proof Receipt Service
+﻿# TrustIQX Proof Receipt Service
+
+[![CI](https://github.com/itxoseid/trustiqx-proof-receipt-service/actions/workflows/ci.yml/badge.svg)](https://github.com/itxoseid/trustiqx-proof-receipt-service/actions/workflows/ci.yml) ![Node 22+](https://img.shields.io/badge/node-22%2B-3c873a) ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6) ![Signing](https://img.shields.io/badge/signing-Ed25519-6c4ab6)
 
 **Build 1 of 4.** A small backend that writes a signed, privacy-safe receipt every time the TrustIQX engine answers a check.
 
@@ -7,7 +9,7 @@ The engine answers questions such as "is this person over 18?" with a yes or no.
 A receipt contains **no personal data**. It proves a check happened without saying who the person is.
 
 ```
-Engine ──▶ Receipt service ──▶ Audit log ──▶ Alerts engine
+Engine â”€â”€â–¶ Receipt service â”€â”€â–¶ Audit log â”€â”€â–¶ Alerts engine
  yes/no    writes + signs      chains         watches for
            (this repo)         receipts       attacks
 ```
@@ -22,7 +24,7 @@ Engine ──▶ Receipt service ──▶ Audit log ──▶ Alerts engine
 | `timestamp` | `2026-11-26T16:00:00.000Z` | UTC, set by the service |
 | `method` | `face + fingerprint` | |
 | `verifier` | `acct_test_bank` | Who asked |
-| `proofFingerprint` | `ba7816bf…15ad` | Full SHA-256 of the proof. The proof itself is never stored |
+| `proofFingerprint` | `ba7816bfâ€¦15ad` | Full SHA-256 of the proof. The proof itself is never stored |
 | `signature` | base64 | Ed25519 over the seven fields above |
 
 ## Quick start
@@ -35,6 +37,13 @@ npm run keygen        # prints RECEIPT_PRIVATE_KEY and RECEIPT_PUBLIC_KEY
 cp .env.example .env  # paste the two keys in
 npm start             # listens on :8787
 npm test              # 8 tests
+```
+
+### Docker
+
+```bash
+docker build -t trustiqx-receipts .
+docker run -p 8787:8787 -v receipts:/data --env-file .env trustiqx-receipts
 ```
 
 ### Settings
@@ -93,8 +102,8 @@ svc.lookup(receipt.proofId); // receipt | null
 ### Verifying a receipt offline
 Rebuild the signed text and check the signature with the public key:
 ```
-JSON.stringify([["result",…],["proofId",…],["domain",…],["timestamp",…],
-                ["method",…],["verifier",…],["proofFingerprint",…]])
+JSON.stringify([["result",â€¦],["proofId",â€¦],["domain",â€¦],["timestamp",â€¦],
+                ["method",â€¦],["verifier",â€¦],["proofFingerprint",â€¦]])
 ```
 Ed25519, signature is base64. The reference implementation is `canonical()` in `src/receipt.ts`.
 
@@ -139,3 +148,4 @@ src/server.ts    HTTP endpoints
 scripts/keygen.ts  key pair generator
 test/            test suite
 ```
+
