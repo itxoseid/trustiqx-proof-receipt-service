@@ -80,16 +80,15 @@ test("saved receipt is found by proof ID and cannot be changed", () => {
   assert.throws(() => (store as any).db.exec(`DELETE FROM receipts`));
 });
 
-test("HTTP: create, lookup, verify, public key, auth, bad input", async () => {
+test("HTTP: create, lookup, verify, public key, bad input", async () => {
   const { svc } = mk();
-  const server = makeServer(svc, "tok");
+  const server = makeServer(svc);
   await new Promise<void>((r) => server.listen(0, r));
   const base = `http://127.0.0.1:${(server.address() as any).port}`;
   const post = (p: string, body: unknown, h: Record<string, string> = {}) =>
     fetch(base + p, { method: "POST", headers: { "content-type": "application/json", ...h }, body: JSON.stringify(body) });
   try {
-    assert.equal((await post("/receipts", input)).status, 401);
-    const res = await post("/receipts", input, { authorization: "Bearer tok" });
+    const res = await post("/receipts", input);
     assert.equal(res.status, 201);
     const r = await res.json();
     assert.deepEqual(await (await fetch(`${base}/receipts/${r.proofId}`)).json(), r);
@@ -97,7 +96,7 @@ test("HTTP: create, lookup, verify, public key, auth, bad input", async () => {
     assert.deepEqual(await (await post("/receipts/verify", r)).json(), { valid: true });
     assert.deepEqual(await (await post("/receipts/verify", { ...r, result: "DENIED" })).json(), { valid: false });
     assert.match(await (await fetch(`${base}/public-key`)).text(), /BEGIN PUBLIC KEY/);
-    assert.equal((await post("/receipts", { result: "VERIFIED" }, { authorization: "Bearer tok" })).status, 400);
+    assert.equal((await post("/receipts", { result: "VERIFIED" })).status, 400);
   } finally {
     server.close();
   }

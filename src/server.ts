@@ -1,5 +1,4 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { timingSafeEqual } from "node:crypto";
 import { InputError } from "./filter.ts";
 import { ReceiptService } from "./service.ts";
 import { loadKeys } from "./sign.ts";
@@ -27,26 +26,17 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
   }
 }
 
-function authorized(req: IncomingMessage, token: string | undefined): boolean {
-  if (!token) return true;
-  const got = Buffer.from(String(req.headers.authorization ?? ""));
-  const want = Buffer.from(`Bearer ${token}`);
-  return got.length === want.length && timingSafeEqual(got, want);
-}
-
-export function makeServer(svc: ReceiptService, createToken?: string) {
+export function makeServer(svc: ReceiptService) {
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? "/", "http://x");
       const path = url.pathname;
 
-      if (req.method === "GET" && path === "/health") return send(res, 200, { ok: true });
       if (req.method === "GET" && path === "/public-key")
         return send(res, 200, svc.publicKeyPem(), "application/x-pem-file");
 
       // create door
       if (req.method === "POST" && path === "/receipts") {
-        if (!authorized(req, createToken)) return send(res, 401, { error: "unauthorized" });
         return send(res, 201, svc.create(await readJson(req)));
       }
       // verify door
@@ -81,7 +71,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     loadKeys(priv, process.env.RECEIPT_PUBLIC_KEY),
   );
   const port = Number(process.env.PORT ?? 8787);
-  makeServer(svc, process.env.RECEIPT_CREATE_TOKEN || undefined).listen(port, () =>
+  makeServer(svc).listen(port, () =>
     console.log(`proof receipt service on :${port}`),
   );
 }
