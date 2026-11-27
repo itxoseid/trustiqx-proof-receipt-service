@@ -1,12 +1,14 @@
 {
   "name": "trustiqx-proof-receipt-service",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "TrustIQX Build 1 of 4: writes a signed, privacy-safe receipt for every check the engine answers.",
   "type": "module",
-  "engines": { "node": ">=22.18" },
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "keygen": "node scripts/keygen.ts",
-    "start": "node src/server.ts",
+    "start": "node --env-file-if-exists=.env src/server.ts",
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc --noEmit"
   },

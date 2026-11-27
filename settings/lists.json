@@ -1,0 +1,10 @@
+{
+  "domains": {
+    "HT": { "name": "Human Trust",      "results": ["VERIFIED", "NOT VERIFIED"],      "methods": ["face", "fingerprint", "iris", "voice", "pin", "otp", "document"] },
+    "DV": { "name": "Device Trust",     "results": ["AUTHORISED", "REJECTED"],        "methods": ["device_certificate", "hardware_attestation", "key_binding", "firmware_check"] },
+    "DT": { "name": "Digital Trust",    "results": ["UNMODIFIED", "MODIFIED"],        "methods": ["block_seal", "hash_comparison", "signature_check"] },
+    "ET": { "name": "Enterprise Trust", "results": ["COMPLIANT", "NON-COMPLIANT"],    "methods": ["policy_check", "control_attestation", "evidence_review"] },
+    "AI": { "name": "AI Trust",         "results": ["ALLOWED", "BLOCKED"],            "methods": ["policy_check", "content_filter", "model_attestation"] },
+    "PW": { "name": "Physical Trust",   "results": ["GENUINE", "COUNTERFEIT"],        "methods": ["tag_scan", "code_scan", "material_check"] }
+  }
+}

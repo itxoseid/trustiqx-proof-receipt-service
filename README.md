@@ -1,140 +1,151 @@
 # TrustIQX Proof Receipt Service
 
-**Build 1 of 4.** A small backend that writes a signed, privacy-safe receipt every time the TrustIQX engine answers a check.
+A small backend that writes a signed, privacy-safe receipt every time the TrustIQX engine answers a check, and delivers every receipt to the audit log.
 
-The engine answers questions such as "is this person over 18?" with a yes or no. On its own, that answer leaves no record. This service sits directly behind the engine and writes a **receipt**: what was checked, when, how, and for whom. It signs the receipt so anyone can confirm it came from TrustIQX and was never altered.
-
-A receipt contains **no personal data**. It proves a check happened without saying who the person is.
+A receipt proves that a check happened without saying who the person is. It holds **no personal data**.
 
 ```
-Engine ──▶ Receipt service ──▶ Audit log ──▶ Alerts engine
- yes/no    writes + signs      chains         watches for
-           (this repo)         receipts       attacks
+Engine ──signed request──▶ Receipt service ──outbox──▶ Audit log
+ yes/no                    checks, signs, saves        keeps every receipt
+```
+
+## What it guarantees
+
+| Promise | How |
+|---|---|
+| Only the engine can create a receipt | The create door needs the engine's signature (HMAC) and a request under 5 minutes old |
+| Nothing personal can get in | Every field is checked against fixed lists. Free text, names and dates have no way in |
+| Every receipt reaches the audit log | A receipt and its outbox entry are saved in one database step. A sender delivers them oldest first and retries until the log answers |
+| Old receipts keep verifying | Each receipt records which key signed it. The public-key door lists every key |
+| A receipt cannot be changed | Ed25519 signature, append-only table that refuses `UPDATE` and `DELETE` |
+
+## Quick start
+
+Needs **Node.js 22.18+** (built-in SQLite, no native dependencies).
+
+```bash
+npm install
+npm run keygen      # creates .env with a signing key and the engine secret
+npm start           # reads .env, listens on :8787
+npm test            # 11 tests
+```
+
+Then open `.env` and set `RECEIPT_AUDIT_LOG_URL` to the audit log's address, and give `RECEIPT_ENGINE_SECRET` to the engine.
+
+### Settings (`.env`)
+
+| Variable | Purpose |
+|---|---|
+| `RECEIPT_KEYS` | JSON of signing keys by ID. `npm run keygen` makes `k1` |
+| `RECEIPT_ACTIVE_KEY` | The key ID that signs new receipts |
+| `RECEIPT_ENGINE_SECRET` | Shared secret (32+ chars) the engine signs requests with |
+| `RECEIPT_AUDIT_LOG_URL` | Audit log base URL. Receipts are sent to `POST <url>/receipts` |
+| `RECEIPT_DB_PATH` | SQLite file. Default `./receipts.db` |
+| `RECEIPT_LISTS_PATH` | Fixed lists file. Default `./settings/lists.json` |
+| `PORT` | Default `8787` |
+
+The private key lives in settings only, never in code. `.env` and `*.db` are git-ignored.
+
+## API
+
+### `POST /receipts` (engine only)
+Body: `{ "result", "domain", "method", "verifier", "proof" }`. Returns `201` with the receipt.
+
+The engine signs every request. Send two headers:
+
+| Header | Value |
+|---|---|
+| `X-Receipt-Timestamp` | Current Unix time in seconds |
+| `X-Receipt-Signature` | Hex `HMAC-SHA256(secret, "<timestamp>.<raw request body>")` |
+
+```js
+import { createHmac } from "node:crypto";
+const body = JSON.stringify({ result: "VERIFIED", domain: "HT", method: "face + fingerprint", verifier: "acct_test_bank", proof });
+const ts = String(Math.floor(Date.now() / 1000));
+const sig = createHmac("sha256", process.env.RECEIPT_ENGINE_SECRET).update(`${ts}.${body}`).digest("hex");
+await fetch("http://localhost:8787/receipts", { method: "POST", body,
+  headers: { "content-type": "application/json", "x-receipt-timestamp": ts, "x-receipt-signature": sig } });
+```
+
+`401` if the signature is missing or wrong or the request is older than 5 minutes (nothing is written). `400` if any value is not on the fixed lists.
+
+### `POST /receipts/verify` (open)
+Body: a receipt. Returns `{ "valid": true | false }`.
+
+### `GET /receipts/:proofId` (open)
+The saved receipt, or `404`.
+
+### `GET /public-key` (open)
+Every key by its ID, so a receipt signed last year still verifies after a new key is added.
+```json
+{ "keys": [ { "keyId": "k1", "publicKey": "-----BEGIN PUBLIC KEY-----…", "active": true } ] }
 ```
 
 ## The receipt
 
-| Field | Example | Notes |
-|---|---|---|
-| `result` | `VERIFIED` | The engine's answer |
-| `proofId` | `prf_01M8FHC8XA8HGFP3PBD79WPXB6` | Unique, never reused |
-| `domain` | `HT` | |
-| `timestamp` | `2026-11-26T16:00:00.000Z` | UTC, set by the service |
-| `method` | `face + fingerprint` | |
-| `verifier` | `acct_test_bank` | Who asked |
-| `proofFingerprint` | `ba7816bf…15ad` | Full SHA-256 of the proof. The proof itself is never stored |
-| `signature` | base64 | Ed25519 over the seven fields above |
+`result`, `proofId`, `domain`, `timestamp`, `method`, `verifier`, `proofFingerprint` (the seven signed fields), plus `keyId` and `signature`.
 
-## Quick start
+- `proofId`: `prf_` + 26 characters, never reused.
+- `proofFingerprint`: full SHA-256 of the proof. The proof itself is never stored.
+- `signature`: base64 Ed25519 over the seven fields in fixed order. `keyId` is not signed. It only says which key to check against.
+- Offline check: rebuild `JSON.stringify([["result",…],["proofId",…],["domain",…],["timestamp",…],["method",…],["verifier",…],["proofFingerprint",…]])` and verify the signature with the public key named by `keyId`.
 
-Requires **Node.js 22.18+** (uses built-in SQLite, no native dependencies).
+## The fixed lists
 
-```bash
-npm install
-npm run keygen        # prints RECEIPT_PRIVATE_KEY and RECEIPT_PUBLIC_KEY
-cp .env.example .env  # paste the two keys and set RECEIPT_CREATE_TOKEN
-npm start             # listens on :8787
-npm test              # 8 tests
-```
+`settings/lists.json` holds the six domains, the results each can give, and the methods each can use. A value is accepted only if it is on the list for that receipt's domain.
 
-### Settings
+| Domain | Results |
+|---|---|
+| HT Human Trust | VERIFIED / NOT VERIFIED |
+| DV Device Trust | AUTHORISED / REJECTED |
+| DT Digital Trust | UNMODIFIED / MODIFIED |
+| ET Enterprise Trust | COMPLIANT / NON-COMPLIANT |
+| AI AI Trust | ALLOWED / BLOCKED |
+| PW Physical Trust | GENUINE / COUNTERFEIT |
 
-| Variable | Required | Purpose |
-|---|---|---|
-| `RECEIPT_PRIVATE_KEY` | yes | Signing key. Lives in settings only, never in code |
-| `RECEIPT_PUBLIC_KEY` | no | Derived from the private key if omitted |
-| `RECEIPT_CREATE_TOKEN` | yes | Secret the engine sends to create receipts. The service will not start without it (16+ chars) |
-| `RECEIPT_METHODS` | no | Allowed checking methods, comma separated. Default `face,fingerprint,iris,voice,document,pin,otp` |
-| `RECEIPT_DB_PATH` | no | SQLite file. Default `./receipts.db` |
-| `PORT` | no | Default `8787` |
+- `method` is one registered method for the domain, or several joined with ` + ` (for example `face + fingerprint`).
+- `verifier` must look like an account ID: `acct_` followed by letters, digits or underscores.
+- **The method lists are placeholders.** The brief names the domains and results but not the methods. Edit `settings/lists.json` to match what each domain really uses. No code change is needed.
 
-## API
+## Delivery to the audit log
 
-### `POST /receipts`
-Create a receipt.
-```bash
-curl -X POST localhost:8787/receipts -H 'content-type: application/json' -H "Authorization: Bearer $RECEIPT_CREATE_TOKEN" -d '{
-  "result": "VERIFIED", "domain": "HT", "method": "face + fingerprint",
-  "verifier": "acct_test_bank", "proof": "<proof bytes>"
-}'
-```
-Requires `Authorization: Bearer <RECEIPT_CREATE_TOKEN>` (`401` otherwise). Returns `201` with the signed receipt. Unknown fields are dropped. Invalid input returns `400`.
+1. Saving a receipt also adds it to the **outbox**, in the same database step.
+2. A sender takes receipts from the outbox oldest first and posts each one, as it is, to the audit log's add door.
+3. `201` (added) and `409` (already in the log) both count as delivered.
+4. If the log does not answer, the sender waits (1s, 2s, 4s … up to 60s) and tries again. Nothing is sent past a receipt that is still waiting, so order is kept, and nothing is dropped. After a restart it carries on from where it stopped.
 
-### `POST /receipts/verify`
-Body: a receipt. Returns `{ "valid": true }` or `{ "valid": false }`.
+## Rotating the signing key
 
-### `GET /receipts/:proofId`
-Returns the stored receipt, or `404`.
+1. Run `npm run keygen` in a scratch folder to get a new key pair, or generate one yourself.
+2. Add it to `RECEIPT_KEYS` as `k2`. Keep `k1` (its public part is enough).
+3. Set `RECEIPT_ACTIVE_KEY=k2` and restart.
 
-### `GET /public-key`
-Returns the public key (PEM) so anyone can verify receipts offline.
-
-## Integrating with TrustIQX
-
-**Option A, call the HTTP API.** Run the service next to the engine and `POST /receipts` after each check.
-
-**Option B, import it.** `src/service.ts` exposes the whole service as plain functions:
-
-```ts
-import { ReceiptService } from "./src/service.ts";
-import { loadKeys } from "./src/sign.ts";
-import { Store } from "./src/store.ts";
-
-const svc = new ReceiptService(new Store("./receipts.db"), loadKeys(process.env.RECEIPT_PRIVATE_KEY!));
-const receipt = svc.create({ result, domain, method, verifier, proof });
-svc.verify(receipt);        // boolean
-svc.lookup(receipt.proofId); // receipt | null
-```
-
-**Audit log (Build 2)** can read receipts through `lookup` and chain on `proofId` and `signature`.
-
-### Verifying a receipt offline
-Rebuild the signed text and check the signature with the public key:
-```
-JSON.stringify([["result",…],["proofId",…],["domain",…],["timestamp",…],
-                ["method",…],["verifier",…],["proofFingerprint",…]])
-```
-Ed25519, signature is base64. The reference implementation is `canonical()` in `src/receipt.ts`.
-
-## How it works
-
-For every check, the service:
-1. Filters the input down to five allowed fields.
-2. Creates a new proof ID.
-3. Stamps the time.
-4. Computes the proof's fingerprint, then discards the proof.
-5. Signs the seven fields with the private key.
-6. Saves the receipt and returns it.
-
-## Privacy and security
-
-- **Allow-list filter** (`src/filter.ts`). Only `result`, `domain`, `method`, `verifier` and `proof` are read. Everything else is never copied, so it cannot be saved, logged or returned.
-- **Every label has a fixed shape.** `result` like `VERIFIED`, `domain` like `HT`, `verifier` like `acct_test_bank`, and `method` built only from known methods (`face + fingerprint`). A name, email or birthday in any of them is rejected, not stored.
-- **Only the engine can create receipts.** The create door needs a bearer token.
-- **The proof is never stored or logged.** Only its SHA-256 fingerprint is kept.
-- **Receipts are immutable.** The database refuses `UPDATE` and `DELETE`.
-- **Errors never echo input.**
-- **The signing key lives in settings only.** `.env` and `*.db` are git-ignored.
-
-## Tests
-
-`npm test` covers:
-- One changed character in any field fails the signature check.
-- Personal data never appears in a receipt, the database or the logs.
-- 1,000 receipts made at the same millisecond all get different proof IDs.
-- A receipt signed by another key does not verify.
-- Stored receipts cannot be changed or deleted.
-- All four endpoints, including bad input.
+New receipts are signed with `k2`. Old receipts still verify with `k1`.
 
 ## Project layout
 
 ```
-src/receipt.ts   fields, proof ID, fingerprint, canonical form
-src/filter.ts    personal data filter
-src/sign.ts      Ed25519 sign and verify
-src/store.ts     append-only SQLite storage
-src/service.ts   the service as plain functions
-src/server.ts    HTTP endpoints
-scripts/keygen.ts  key pair generator
-test/            test suite
+settings/lists.json   the six domains, their results and methods
+src/lists.ts          loads the lists
+src/filter.ts         personal data filter (fixed lists + account-ID shape)
+src/auth.ts           engine request signature check
+src/receipt.ts        fields, proof ID, fingerprint, canonical form
+src/keys.ts           key ring (key ID to key)
+src/sign.ts           Ed25519 sign and verify
+src/store.ts          SQLite: receipts (append-only) and outbox
+src/outbox.ts         the sender
+src/service.ts        the service as plain functions
+src/server.ts         HTTP doors and start-up
+scripts/keygen.ts     creates .env
+test/                 11 tests
 ```
+
+## Tests
+
+`npm test` proves, among others:
+- A name or a date in any field is refused.
+- A result or method that does not belong to its domain is refused.
+- A create request with no signature, a wrong one, or one older than 5 minutes is refused, and nothing is written.
+- A receipt signed with the old key still verifies after a new key is added.
+- With the audit log switched off, 100 receipts are created. When it comes back, all 100 arrive, once each and in order.
+- One changed character in a receipt fails verification, and 1,000 receipts made at the same moment get different proof IDs.

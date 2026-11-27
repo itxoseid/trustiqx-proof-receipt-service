@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 
-/** The seven fields. Nothing else ever goes into a receipt. */
+/** The seven fields. Nothing else ever goes into the signed part of a receipt. */
 export interface Receipt {
   result: string;
   proofId: string;
@@ -11,7 +11,9 @@ export interface Receipt {
   proofFingerprint: string; // full SHA-256 hex of the proof
 }
 
+/** The seven fields plus which key signed them (not part of what is signed) and the signature. */
 export interface SignedReceipt extends Receipt {
+  keyId: string;
   signature: string; // base64 Ed25519 over canonical(receipt)
 }
 
