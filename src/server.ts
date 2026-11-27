@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { timingSafeEqual } from "node:crypto";
 import { InputError } from "./filter.ts";
 import { ReceiptService } from "./service.ts";
 import { loadKeys } from "./sign.ts";
@@ -26,7 +27,15 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
   }
 }
 
-export function makeServer(svc: ReceiptService) {
+function authorized(req: IncomingMessage, token: string): boolean {
+  const got = Buffer.from(String(req.headers.authorization ?? ""));
+  const want = Buffer.from(`Bearer ${token}`);
+  return got.length === want.length && timingSafeEqual(got, want);
+}
+
+/** Only the engine may create receipts: POST /receipts needs `Authorization: Bearer <createToken>`. */
+export function makeServer(svc: ReceiptService, createToken: string) {
+  if (!createToken) throw new Error("a create token is required");
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? "/", "http://x");
@@ -37,6 +46,7 @@ export function makeServer(svc: ReceiptService) {
 
       // create door
       if (req.method === "POST" && path === "/receipts") {
+        if (!authorized(req, createToken)) return send(res, 401, { error: "unauthorized" });
         return send(res, 201, svc.create(await readJson(req)));
       }
       // verify door
@@ -66,12 +76,17 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.error("RECEIPT_PRIVATE_KEY is not set. Run `npm run keygen` and put the output in your settings.");
     process.exit(1);
   }
+  const token = process.env.RECEIPT_CREATE_TOKEN;
+  if (!token || token.length < 16) {
+    console.error("RECEIPT_CREATE_TOKEN is not set (min 16 chars). Generate one: node -e \"console.log(require('crypto').randomBytes(32).toString('hex'))\"");
+    process.exit(1);
+  }
   const svc = new ReceiptService(
     new Store(process.env.RECEIPT_DB_PATH ?? "./receipts.db"),
     loadKeys(priv, process.env.RECEIPT_PUBLIC_KEY),
   );
   const port = Number(process.env.PORT ?? 8787);
-  makeServer(svc).listen(port, () =>
+  makeServer(svc, token).listen(port, () =>
     console.log(`proof receipt service on :${port}`),
   );
 }

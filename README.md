@@ -32,7 +32,7 @@ Requires **Node.js 22.18+** (uses built-in SQLite, no native dependencies).
 ```bash
 npm install
 npm run keygen        # prints RECEIPT_PRIVATE_KEY and RECEIPT_PUBLIC_KEY
-cp .env.example .env  # paste the two keys in
+cp .env.example .env  # paste the two keys and set RECEIPT_CREATE_TOKEN
 npm start             # listens on :8787
 npm test              # 8 tests
 ```
@@ -43,6 +43,8 @@ npm test              # 8 tests
 |---|---|---|
 | `RECEIPT_PRIVATE_KEY` | yes | Signing key. Lives in settings only, never in code |
 | `RECEIPT_PUBLIC_KEY` | no | Derived from the private key if omitted |
+| `RECEIPT_CREATE_TOKEN` | yes | Secret the engine sends to create receipts. The service will not start without it (16+ chars) |
+| `RECEIPT_METHODS` | no | Allowed checking methods, comma separated. Default `face,fingerprint,iris,voice,document,pin,otp` |
 | `RECEIPT_DB_PATH` | no | SQLite file. Default `./receipts.db` |
 | `PORT` | no | Default `8787` |
 
@@ -51,12 +53,12 @@ npm test              # 8 tests
 ### `POST /receipts`
 Create a receipt.
 ```bash
-curl -X POST localhost:8787/receipts -H 'content-type: application/json' -d '{
+curl -X POST localhost:8787/receipts -H 'content-type: application/json' -H "Authorization: Bearer $RECEIPT_CREATE_TOKEN" -d '{
   "result": "VERIFIED", "domain": "HT", "method": "face + fingerprint",
   "verifier": "acct_test_bank", "proof": "<proof bytes>"
 }'
 ```
-Returns `201` with the signed receipt. Unknown fields are dropped. Invalid input returns `400`.
+Requires `Authorization: Bearer <RECEIPT_CREATE_TOKEN>` (`401` otherwise). Returns `201` with the signed receipt. Unknown fields are dropped. Invalid input returns `400`.
 
 ### `POST /receipts/verify`
 Body: a receipt. Returns `{ "valid": true }` or `{ "valid": false }`.
@@ -107,7 +109,8 @@ For every check, the service:
 ## Privacy and security
 
 - **Allow-list filter** (`src/filter.ts`). Only `result`, `domain`, `method`, `verifier` and `proof` are read. Everything else is never copied, so it cannot be saved, logged or returned.
-- **Labels must be plain.** A name, email or birthday pasted into a label field is rejected, not stored.
+- **Every label has a fixed shape.** `result` like `VERIFIED`, `domain` like `HT`, `verifier` like `acct_test_bank`, and `method` built only from known methods (`face + fingerprint`). A name, email or birthday in any of them is rejected, not stored.
+- **Only the engine can create receipts.** The create door needs a bearer token.
 - **The proof is never stored or logged.** Only its SHA-256 fingerprint is kept.
 - **Receipts are immutable.** The database refuses `UPDATE` and `DELETE`.
 - **Errors never echo input.**
